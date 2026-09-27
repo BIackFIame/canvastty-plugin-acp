@@ -1,5 +1,7 @@
 # CanvasTTY ACP
 
+> **Status: preview.** This plugin needs CanvasTTY plugin API v2 (plugin services, launch contributors, session environments, decision hooks, plugin tools and card actions). Those extension points are proposed upstream and are not in a released CanvasTTY yet, so installing it on a current release fails the manifest check.
+
 [English](README.md) · [Русский](README.ru.md)
 
 Conversations with ACP agents (Agent Client Protocol: JSON-RPC over the agent's stdio) in a CanvasTTY canvas app. Needs CanvasTTY with plugin services (manifest `apiVersion: 2`).
