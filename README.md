@@ -1,0 +1,27 @@
+# CanvasTTY ACP
+
+[English](README.md) · [Русский](README.ru.md)
+
+Conversations with ACP agents (Agent Client Protocol: JSON-RPC over the agent's stdio) in a CanvasTTY canvas app. Needs CanvasTTY with plugin services (manifest `apiVersion: 2`).
+
+## What it does
+
+- **Agents it finds on PATH** (nothing is installed, nothing is run to detect): Kimi CLI (`kimi acp`), Cursor Agent (`cursor-agent acp`), Gemini CLI (`gemini --experimental-acp`), Qwen Code (`qwen --experimental-acp`), OpenCode (`opencode acp`), Claude Code through `claude-agent-acp` / `claude-code-acp`, Codex through `codex-acp`. **Other** takes the full path of any ACP command.
+- The ACP client runs in the plugin **service**: it starts the agent as its own child in its own process group, in the project folder you enter, and stops the whole group when the conversation closes or CanvasTTY stops the service. It offers the agent no file or terminal access of its own (`fs` and `terminal` capabilities off) and never starts a sign-in (only Cursor's documented existing-login check).
+- **Account and model**: an agent runs on its own sign-in, or on an API key saved in this plugin (Keys; encrypted by CanvasTTY, passed only to that agent as its variable, masked in everything the page shows and registered for CanvasTTY's redaction). Before the first prompt you confirm agent · account · model; if the agent switches model later, prompts wait for a new confirmation and a running turn is cancelled.
+- **The canvas app**: streamed answer, plan, tool calls with commands and diffs, permission requests answered **Allow once** or **Reject once** only (never "always"), **Cancel turn**, several conversations as tabs.
+- **Base protection** (on by default, switch in the page): CanvasTTY core's tier-1 deny rules — sudo and other elevation, piping into a shell, download-and-run, disk commands, fork bombs, writes or deletes outside the project folder — answer a permission request before you see it (reject once). CanvasTTY core does not let plugins ask its decision hooks or base protection, so the same rules are copied into `src/safety` (unchanged from core).
+
+## Limits
+
+No session resume (`session/load`), no MCP servers passed to the agent, no images or files in prompts, conversations end with CanvasTTY. Agent thoughts and raw tool output are not shown. Not verified on Windows (process-group cleanup).
+
+## Build and test
+
+```sh
+npm run build         # esbuild: services/acp.mjs, app/acp.js; stamps coreFiles
+npm run typecheck
+npm test              # CANVASTTY_REPO=/path/to/CanvasTTY also runs core's validator and supervisor
+```
+
+Tests use a fake ACP agent (`tests/fixtures/fake-acp-agent.mjs`).

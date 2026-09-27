@@ -1,0 +1,71 @@
+{
+  "apiVersion": 2,
+  "id": "canvastty-acp",
+  "name": "CanvasTTY ACP",
+  "version": "0.1.0",
+  "description": "Conversations with ACP agents (Agent Client Protocol) installed on this computer — Kimi, Cursor Agent, Gemini CLI, Qwen Code, OpenCode, and Claude Code or Codex through their ACP adapters — in a canvas app: streamed answers, plan, tool calls and diffs, permission requests answered allow once or reject once, and base protection that blocks dangerous commands first.",
+  "description.ru": "Диалоги с агентами ACP (Agent Client Protocol), установленными на этом компьютере — Kimi, Cursor Agent, Gemini CLI, Qwen Code, OpenCode, а также Claude Code и Codex через их адаптеры ACP — в приложении на холсте: ответ по мере генерации, план, вызовы инструментов и диффы, запросы разрешений с ответом «один раз», базовая защита блокирует опасные команды первой.",
+  "author": "CanvasTTY contributors",
+  "permissions": [
+    "storage",
+    "secrets"
+  ],
+  "coreFiles": [
+    {
+      "path": "README.md",
+      "bytes": 2682,
+      "sha256": "7a27589dc8bfdef75f604cebccc4490f0dfdd6ebfd47e79886b5dcbc1c570095"
+    },
+    {
+      "path": "README.ru.md",
+      "bytes": 4373,
+      "sha256": "2cbc21de825768bd78d8709dc34b4ab4a6a7a145795b4814a260e107651ca34e"
+    },
+    {
+      "path": "services/acp.mjs",
+      "bytes": 87304,
+      "sha256": "88f0177fc01ed7c0ce987093088fe695390c70ad94e55ad4693332471d14ed65"
+    },
+    {
+      "path": "app/acp.html",
+      "bytes": 471,
+      "sha256": "38d527eaa31172ffaec9d5f40cccc36f90a13a9e6ddfbd8ba8ddc80a19f4cd35"
+    },
+    {
+      "path": "app/acp.js",
+      "bytes": 26614,
+      "sha256": "b4e0030711d7d3867ce82b318e8ada26d7be0c83f6887dc054038e29fc0ef1d8"
+    },
+    {
+      "path": "app/acp.css",
+      "bytes": 2859,
+      "sha256": "512ab255cade921c4f1289e8d6149e81d699cb55fc9a1b8496ad9d8a5a9b709d"
+    }
+  ],
+  "services": [
+    {
+      "id": "acp",
+      "title": "ACP client",
+      "description": "Starts ACP agents as its own child processes and relays the conversation to the canvas app.",
+      "entry": "services/acp.mjs"
+    }
+  ],
+  "contributions": [
+    {
+      "id": "conversations",
+      "kind": "canvas-app",
+      "title": "ACP conversations",
+      "description": "Talk to ACP agents: prompts, streamed answers, plans, tool calls, diffs and permission requests.",
+      "entry": "app/acp.html",
+      "defaultSize": {
+        "width": 780,
+        "height": 700
+      },
+      "minSize": {
+        "width": 420,
+        "height": 360
+      }
+    }
+  ],
+  "settingsContribution": "conversations"
+}
