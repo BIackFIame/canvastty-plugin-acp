@@ -201,7 +201,8 @@ test('tool calls pass kind, title, status, locations and bounded diffs; raw inpu
   await tick();
   const [tool] = events.tools;
   assert.equal(tool.kind, 'execute'); assert.equal(tool.title, 'Run tests'); assert.equal(tool.status, 'pending'); assert.deepEqual(tool.locations, ['/a']);
-  assert.equal(tool.rawInput, null); assert.equal(tool.rawInputTruncated, true); assert.ok(tool.rawInputText.startsWith('{"command":"npm test"'));
+  assert.deepEqual(tool.rawInput, { command: 'npm test' }, 'only the fields base protection reads are kept');
+  assert.equal(tool.rawInputTruncated, true); assert.equal(tool.rawInputIncomplete, false);
 });
 
 test('closing stops the owned POSIX tool group even when a tool ignores SIGTERM', { skip: process.platform === 'win32' }, async t => {
@@ -226,4 +227,25 @@ if(f.method==='session/new') {
   assert.equal(exits, 1);
   await new Promise(resolve => setTimeout(resolve, 1700));
   assert.equal(await stat(marker).then(() => true, () => false), false, 'a tool outlived its ACP process group');
+});
+
+test('the agent\'s request ids count only while open: thousands of answered requests are not refused', async t => {
+  const { acp, events, child } = client(t);
+  await acp.ready;
+  for (let id = 1; id <= 5_000; id++) child().frame({ id: `ask-${id}`, method: 'cursor/ask_question', params: {} });
+  await tick(); await tick();
+  assert.notEqual(events.states.at(-1).phase, 'failed');
+  assert.equal(child().frames.filter(frame => String(frame.id).startsWith('ask-')).length, 5_000);
+});
+
+test('a frame arriving in many small chunks is read once whole', async t => {
+  const { acp, events, child } = client(t, { hold: true });
+  await acp.ready;
+  acp.send('Go'); await tick();
+  const text = 'y'.repeat(200_000);
+  const frame = Buffer.from(`${JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })}\n`);
+  for (let at = 0; at < frame.length; at += 1_000) child().stdout.write(frame.subarray(at, at + 1_000));
+  await tick();
+  assert.equal(events.text.length, 65_536);
+  assert.equal(events.states.at(-1).phase, 'running');
 });

@@ -1,7 +1,7 @@
 // The ACP conversations canvas app (bundled to app/acp.js). It runs in CanvasTTY's sandboxed plugin frame (buttons
 // only, no forms), talks only to this plugin's own service, and renders every string as text. Keys are written with
 // host.secrets.set and never read back here.
-import type { AgentView, DiffView, Item, ServiceState, SessionEvent, SessionView } from '../shared/view.ts';
+import { MAX_ITEMS, trimItems, type AgentView, type DiffView, type Item, type ServiceState, type SessionEvent, type SessionView } from '../shared/view.ts';
 
 interface PluginHost {
   onContext(listener: (context: { appearance: { locale: string } }) => void): void;
@@ -52,6 +52,10 @@ const sessions = new Map<string, SessionView>();
 let current: string | null = null;
 const draft = { agentId: '', command: '', cwd: '', account: 'own' as 'own' | 'key' };
 const prompts = new Map<string, string>();
+/** Bumped by every session event; a snapshot requested before an event must not undo it. */
+let clock = 0;
+const lastEvent = new Map<string, number>();
+const removedAt = new Map<string, number>();
 
 const root = document.querySelector('#app')!;
 const status = document.querySelector('#status')!;
@@ -74,9 +78,20 @@ async function act(action: () => Promise<unknown>, done = ''): Promise<void> {
 
 // ----- data -----
 
+/** Takes a session snapshot unless the page already has a newer revision or saw it removed since `asked`. */
+function adopt(view: SessionView, asked: number): void {
+  if ((removedAt.get(view.id) ?? -1) >= asked) return;
+  const known = sessions.get(view.id);
+  if (!known || view.rev >= known.rev) sessions.set(view.id, view);
+}
+
 async function refresh(): Promise<void> {
+  const asked = clock;
   state = await request('state') as ServiceState;
-  for (const view of state.sessions) sessions.set(view.id, view);
+  const listed = new Set(state.sessions.map(view => view.id));
+  for (const view of state.sessions) adopt(view, asked);
+  // Conversations gone from the service are dropped, unless an event about them arrived after the request.
+  for (const id of [...sessions.keys()]) if (!listed.has(id) && (lastEvent.get(id) ?? -1) < asked) sessions.delete(id);
   if (!draft.agentId) draft.agentId = state.agents.find(agent => agent.path)?.id ?? CUSTOM;
   if (current && !sessions.has(current)) current = null;
   render();
@@ -85,12 +100,14 @@ async function refresh(): Promise<void> {
 host.service.onEvent(({ serviceId, event, data }) => {
   if (serviceId !== SERVICE || event !== 'session') return;
   const { session, items, removed } = data as SessionEvent;
-  if (removed) { sessions.delete(session.id); if (current === session.id) current = null; render(); return; }
+  lastEvent.set(session.id, ++clock);
+  if (removed) { removedAt.set(session.id, clock); sessions.delete(session.id); if (current === session.id) current = null; render(); return; }
   const known = sessions.get(session.id);
   if (known && session.rev <= known.rev) return;
   if (!known || session.rev !== known.rev + 1) {
     // Missed an event (or a conversation started elsewhere): take the whole conversation once.
-    void request('session', { sessionId: session.id }).then(view => { sessions.set(session.id, view as SessionView); render(); }).catch(() => undefined);
+    const asked = clock;
+    void request('session', { sessionId: session.id }).then(view => { adopt(view as SessionView, asked); render(); }).catch(() => undefined);
     return;
   }
   const next: SessionView = { ...known, ...session, items: known.items };
@@ -98,7 +115,7 @@ host.service.onEvent(({ serviceId, event, data }) => {
     const index = next.items.findIndex(existing => existing.id === item.id);
     if (index >= 0) next.items[index] = item; else next.items.push(item);
   }
-  while (next.items.length > 300) next.items.shift();
+  trimItems(next.items, MAX_ITEMS);
   sessions.set(session.id, next);
   if (current === session.id) renderConversation(next, items); else renderTabs();
 });
@@ -150,7 +167,8 @@ function startPanel(): HTMLElement {
     el('div', { className: 'row' }, el('label', { className: 'field' }, t.account, account),
       button(t.start, () => void act(async () => {
         const { sessionId } = await request('start', { agentId: draft.agentId, cwd: draft.cwd.trim(), account: draft.account, command: draft.command.trim() }) as { sessionId: string };
-        sessions.set(sessionId, await request('session', { sessionId }) as SessionView);
+        lastEvent.set(sessionId, ++clock);
+        adopt(await request('session', { sessionId }) as SessionView, clock);
         current = sessionId; render();
       }), 'start')),
     el('label', { className: 'check' }, base, ` ${t.base}`),
@@ -194,7 +212,9 @@ function renderConversation(view: SessionView, changed: Item[], all = false): vo
     const existing = list.querySelector(`[data-item="${item.id}"]`);
     if (existing) existing.replaceWith(node); else list.append(node);
   }
-  while (list.children.length > 300) list.firstElementChild?.remove();
+  // Items the transcript dropped (the oldest, never a waiting permission) leave the page too.
+  const kept = new Set(view.items.map(item => item.id));
+  for (const node of [...list.children]) if (!kept.has((node as HTMLElement).dataset.item ?? '')) node.remove();
   if (follow || all) list.scrollTop = list.scrollHeight;
   const composer = section.querySelector('.composer')!;
   if (!composer.childElementCount || all) composer.replaceChildren(...composerNodes(view));
@@ -223,8 +243,16 @@ function composerNodes(view: SessionView): Node[] {
   text.oninput = () => { prompts.set(view.id, text.value); updateComposer(sessions.get(view.id) ?? view, text.parentElement as HTMLElement); };
   const send = (): void => {
     const live = sessions.get(view.id) ?? view;
-    if (!text.value.trim()) return;
-    void act(async () => { await request('prompt', { sessionId: live.id, text: text.value }); text.value = ''; prompts.delete(live.id); updateComposer(live, text.parentElement as HTMLElement); });
+    const sent = text.value;
+    if (!sent.trim()) return;
+    void act(async () => {
+      await request('prompt', { sessionId: live.id, text: sent });
+      // Clear only what was sent: the person may have started the next message while this one was on its way.
+      const field = root.querySelector<HTMLTextAreaElement>(`.conversation[data-session="${live.id}"] textarea`) ?? text;
+      if (field.value === sent) field.value = '';
+      if (prompts.get(live.id) === sent) prompts.delete(live.id);
+      if (field.parentElement) updateComposer(sessions.get(live.id) ?? live, field.parentElement);
+    });
   };
   text.onkeydown = event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); send(); } };
   return [text, el('div', { className: 'row' },

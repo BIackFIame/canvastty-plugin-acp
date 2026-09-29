@@ -12,7 +12,10 @@ import { randomUUID } from 'node:crypto';
 const MAX_FRAME = 1_048_576;
 const MAX_PROMPT = 65_536;
 const MAX_PENDING = 64;
-export const LIMITS = Object.freeze({ rawInputBytes: 16_384, contentChars: 16_384, locations: 32, pathChars: 4_096 });
+export const LIMITS = Object.freeze({ rawInputBytes: 16_384, contentChars: 16_384, locations: 32, pathChars: 4_096, commandChars: 65_536, args: 256 });
+/** The rawInput fields base protection reads; kept even when the whole input is over its bound. */
+export const COMMAND_KEYS = ['command', 'cmd'] as const;
+export const PATH_KEYS = ['cwd', 'path', 'file_path', 'filePath', 'abs_path', 'source', 'destination', 'target'] as const;
 export const ACP_TOOL_KINDS = ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other'] as const;
 export type AcpToolKind = typeof ACP_TOOL_KINDS[number];
 export const STOP_REASONS = ['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled'] as const;
@@ -38,10 +41,11 @@ export interface AcpToolDetail {
   kind: AcpToolKind | null;
   title: string | null;
   status: string | null;
-  /** The parsed `rawInput` when its JSON fits the bound; otherwise null with `rawInputTruncated`. */
+  /** The parsed `rawInput` when its JSON fits the bound; otherwise only its command and path fields, with `rawInputTruncated`. */
   rawInput: unknown;
-  rawInputText: string | null;
   rawInputTruncated: boolean;
+  /** A command or path field itself was over its bound (or not plain text), so what the call targets is not known. */
+  rawInputIncomplete: boolean;
   locations: string[];
   diffs: Array<{ path: string; oldText: string | null; newText: string }>;
   contentTruncated: boolean;
@@ -74,9 +78,12 @@ export class AcpClient {
   private readonly deadlines: Record<Deadline, number>;
   private pending = new Map<RpcId, Pending>();
   private permissions = new Map<string, Permission>();
+  /** Ids of the agent's requests not answered yet (a reused id is refused only while the first is open). */
   private incomingIds = new Set<RpcId>();
   private nextId = 1;
-  private buffer = Buffer.alloc(0);
+  /** The frame being received, as chunks joined once at its newline. */
+  private chunks: Buffer[] = [];
+  private buffered = 0;
   private sessionId?: string;
   private modelConfigId?: string;
   private legacyModels = false;
@@ -232,20 +239,22 @@ export class AcpClient {
 
   private receive(chunk: Buffer): void {
     if (this.closed) return;
-    // Copy only up to one bounded frame, even when the process emits a giant chunk.
-    let start = 0;
+    // Hold at most one bounded frame, even when the process emits a giant chunk; join its chunks once.
     try {
-      for (let i = 0; i < chunk.length; i++) {
-        if (chunk[i] !== 10) continue;
-        const part = chunk.subarray(start, i);
-        if (this.buffer.length + part.length > MAX_FRAME) throw new Error('frame');
-        const line = Buffer.concat([this.buffer, part]); this.buffer = Buffer.alloc(0); start = i + 1;
+      let rest = chunk;
+      for (let newline = rest.indexOf(10); newline >= 0; newline = rest.indexOf(10)) {
+        const part = rest.subarray(0, newline);
+        rest = rest.subarray(newline + 1);
+        if (this.buffered + part.length > MAX_FRAME) throw new Error('frame');
+        const line = this.chunks.length ? Buffer.concat([...this.chunks, part]) : part;
+        this.chunks = []; this.buffered = 0;
         if (!line.length) throw new Error('empty');
         this.message(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(line)));
         if (this.closed) return;
       }
-      if (this.buffer.length + chunk.length - start > MAX_FRAME) throw new Error('frame');
-      this.buffer = Buffer.concat([this.buffer, chunk.subarray(start)]);
+      if (!rest.length) return;
+      if (this.buffered + rest.length > MAX_FRAME) throw new Error('frame');
+      this.chunks.push(Buffer.from(rest)); this.buffered += rest.length;
     } catch { this.fail('The agent sent invalid JSON-RPC, invalid UTF-8 or an oversized message.'); }
   }
 
@@ -260,11 +269,12 @@ export class AcpClient {
       const params = record(message.params) ?? {};
       if (hasId) {
         const id = message.id as RpcId;
-        if (this.incomingIds.has(id) || this.incomingIds.size >= 4096) throw new Error('Duplicate or excessive request ids.');
+        if (this.incomingIds.has(id) || this.incomingIds.size >= MAX_PENDING) throw new Error('Duplicate or excessive request ids.');
         this.incomingIds.add(id);
         if (message.method === 'session/request_permission') { this.permission(id, params); return; }
         if (message.method === 'cursor/ask_question' || message.method === 'cursor/create_plan') { this.reply(id, { outcome: { outcome: 'cancelled' } }); return; }
         // No filesystem, terminal or other client methods.
+        this.incomingIds.delete(id);
         this.write({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Client method unavailable.' } }); return;
       }
       if (message.method === 'session/update') this.update(params);
@@ -336,7 +346,7 @@ export class AcpClient {
     try { if (this.child.stdin.writableLength > MAX_FRAME) throw new Error('Backpressure'); this.child.stdin.write(`${JSON.stringify(message)}\n`); }
     catch { this.fail('The agent\'s input stream failed.'); }
   }
-  private reply(id: RpcId, result: Json): void { this.write({ jsonrpc: '2.0', id, result }); }
+  private reply(id: RpcId, result: Json): void { this.incomingIds.delete(id); this.write({ jsonrpc: '2.0', id, result }); }
   private settlePermissions(): void {
     for (const [token, permission] of this.permissions) {
       clearTimeout(permission.timer); this.reply(permission.wireId, { outcome: { outcome: 'cancelled' } });
@@ -359,7 +369,7 @@ export class AcpClient {
   private publish(): void { this.launch.onState(this.snapshot()); }
   private fail(message: string, kill = true): void {
     if (this.closed) return;
-    this.settlePermissions(); this.closed = true; this.turn = false; this.clearCancel(); this.clearTurnWatch(); this.buffer = Buffer.alloc(0);
+    this.settlePermissions(); this.closed = true; this.turn = false; this.clearCancel(); this.clearTurnWatch(); this.chunks = []; this.buffered = 0; this.incomingIds.clear();
     for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(new Error(message)); } this.pending.clear();
     this.child.stdout.removeListener('data', this.onData); this.child.stderr.removeListener('data', this.onStderr);
     this.child.stdout.resume(); this.child.stderr.resume();
@@ -400,12 +410,15 @@ function locationsOf(value: unknown): string[] {
 
 /** A tool call (or the one a permission request is about), bounded: kind, rawInput, locations and edit diffs. */
 export function toolDetail(call: Json): AcpToolDetail {
-  let rawInput: unknown = null, rawInputText: string | null = null, rawInputTruncated = false;
+  let rawInput: unknown = null, rawInputTruncated = false, rawInputIncomplete = false;
   if (call.rawInput !== undefined) {
-    let json = '';
-    try { json = JSON.stringify(call.rawInput) ?? ''; } catch { rawInputTruncated = true; }
-    if (!rawInputTruncated && Buffer.byteLength(json) <= LIMITS.rawInputBytes) rawInput = json ? JSON.parse(json) : null;
-    else { rawInputText = json.slice(0, LIMITS.rawInputBytes); rawInputTruncated = true; }
+    let json: string | null = null;
+    try { json = JSON.stringify(call.rawInput) ?? ''; } catch { /* not JSON: read the fields below */ }
+    if (json !== null && Buffer.byteLength(json) <= LIMITS.rawInputBytes) rawInput = json ? JSON.parse(json) : null;
+    else {
+      const fields = targetFields(call.rawInput);
+      rawInput = fields.rawInput; rawInputIncomplete = fields.incomplete; rawInputTruncated = true;
+    }
   }
   const diffs: AcpToolDetail['diffs'] = [];
   let contentTruncated = false, total = 0;
@@ -427,8 +440,33 @@ export function toolDetail(call: Json): AcpToolDetail {
     kind: toolKind(call.kind),
     title: validString(call.title, 256) ? call.title : null,
     status: validString(call.status, 32) ? call.status : null,
-    rawInput, rawInputText, rawInputTruncated,
+    rawInput, rawInputTruncated, rawInputIncomplete,
     locations: locationsOf(call.locations), diffs, contentTruncated
   };
+}
+/** The command and path fields of an input too large to keep whole; `incomplete` when one of them cannot be kept. */
+function targetFields(input: unknown): { rawInput: Json | null; incomplete: boolean } {
+  const source = record(input);
+  if (!source) return { rawInput: null, incomplete: true };
+  const kept: Json = {};
+  let incomplete = false;
+  const text = (value: unknown, limit: number): value is string => typeof value === 'string' && value.length <= limit && !value.includes('\0');
+  for (const key of COMMAND_KEYS) {
+    const value = source[key];
+    if (value === undefined) continue;
+    if (text(value, LIMITS.commandChars) || Array.isArray(value) && value.length <= LIMITS.args && value.every(item => text(item, LIMITS.commandChars)) && value.join(' ').length <= LIMITS.commandChars) kept[key] = structuredClone(value);
+    else incomplete = true;
+  }
+  if (source.args !== undefined) {
+    const args = source.args;
+    if (Array.isArray(args) && args.length <= LIMITS.args && args.every(item => text(item, LIMITS.commandChars)) && args.join(' ').length <= LIMITS.commandChars) kept.args = [...args];
+    else incomplete = true;
+  }
+  for (const key of PATH_KEYS) {
+    const value = source[key];
+    if (value === undefined) continue;
+    if (text(value, LIMITS.pathChars)) kept[key] = value; else incomplete = true;
+  }
+  return { rawInput: kept, incomplete };
 }
 function validString(value: unknown, limit: number): value is string { return typeof value === 'string' && value.length > 0 && value.length <= limit && !/[\u0000-\u001f\u007f]/u.test(value); }

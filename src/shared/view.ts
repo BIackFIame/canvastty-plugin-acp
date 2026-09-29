@@ -55,5 +55,18 @@ export interface ServiceState {
   baseProtection: boolean;
 }
 
+/** The transcript length the service keeps and the page shows. */
+export const MAX_ITEMS = 300;
+
+/** Drops the oldest items past `max`, keeping permissions still waiting for an answer (at most a few per session). */
+export function trimItems(items: Item[], max: number): void {
+  let index = 0;
+  while (items.length > max && index < items.length) {
+    const item = items[index]!;
+    if (item.type === 'permission' && item.state === 'pending') index++;
+    else items.splice(index, 1);
+  }
+}
+
 /** The event the service sends the page on every change of one session (coalesced). */
 export interface SessionEvent { session: Omit<SessionView, 'items'>; items: Item[]; removed?: boolean }

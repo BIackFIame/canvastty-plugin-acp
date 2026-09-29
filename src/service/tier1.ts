@@ -2,7 +2,12 @@
 // what an ACP tool call asks for. It only ever denies; anything it cannot read is left to the person.
 import { checkBaseProtection, type BaseVerdict } from '../safety/baseProtection.ts';
 import { commandFromArgv } from '../safety/commandFacts.ts';
-import type { AcpToolDetail } from './acpClient.ts';
+import { PATH_KEYS, type AcpToolDetail } from './acpClient.ts';
+
+/** A base-protection deny, or the deny for a request whose command or target could not be read in full. */
+export type AcpVerdict = BaseVerdict | { rule: 'unreadable-input'; message: string };
+const UNREADABLE: AcpVerdict = { rule: 'unreadable-input', message: 'CanvasTTY blocked this request: its command or target path is too large to check. Split the step into smaller commands or edits.' };
+const CHECKED_KINDS = new Set(['execute', 'edit', 'move', 'delete']);
 
 const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
@@ -18,23 +23,25 @@ export function commandOf(detail: AcpToolDetail): string | null {
   return null;
 }
 
+/** Every path a tool call names: its locations, its diffs and the path fields of its input. */
+export function targetsOf(detail: AcpToolDetail): string[] {
+  const input = record(detail.rawInput);
+  const paths = new Set([...detail.locations, ...detail.diffs.map(diff => diff.path)]);
+  for (const key of PATH_KEYS) if (key !== 'cwd' && typeof input?.[key] === 'string') paths.add(input[key] as string);
+  return [...paths];
+}
+
 /** The deny for one ACP permission request in folder `root`, or null (no opinion). */
-export function checkAcpPermission(detail: AcpToolDetail, root: string, home?: string): BaseVerdict | null {
+export function checkAcpPermission(detail: AcpToolDetail, root: string, home?: string): AcpVerdict | null {
   const base = { root, ...(home ? { home } : {}) };
+  if (detail.rawInputIncomplete && detail.kind && CHECKED_KINDS.has(detail.kind)) return UNREADABLE;
   const input = record(detail.rawInput);
   const cwd = typeof input?.cwd === 'string' ? input.cwd : null;
   if (detail.kind === 'execute') {
     const command = commandOf(detail);
-    if (command) return checkBaseProtection({ ...base, toolName: 'Bash', toolInput: { command, ...(cwd ? { cwd } : {}) } });
-    // Input that did not fit: the start of its command string, read from the cut JSON; it can only add a deny.
-    const cut = detail.rawInputText ? /"(?:command|cmd)"\s*:\s*"((?:[^"\\]|\\.)*)/u.exec(detail.rawInputText)?.[1] : undefined;
-    if (!cut) return null;
-    let text = cut;
-    try { text = JSON.parse(`"${cut.replace(/\\$/u, '')}"`) as string; } catch { /* a cut escape: use it as written */ }
-    return checkBaseProtection({ ...base, toolName: 'Bash', toolInput: { command: text } });
+    return command ? checkBaseProtection({ ...base, toolName: 'Bash', toolInput: { command, ...(cwd ? { cwd } : {}) } }) : null;
   }
-  const paths = new Set([...detail.locations, ...detail.diffs.map(diff => diff.path)]);
-  for (const key of ['path', 'file_path', 'filePath', 'abs_path', 'destination', 'target']) if (typeof input?.[key] === 'string') paths.add(input[key] as string);
+  const paths = targetsOf(detail);
   if (detail.kind === 'delete') {
     for (const path of paths) {
       const verdict = checkBaseProtection({ ...base, toolName: 'Bash', toolInput: { command: `rm -r -- ${quote(path)}` } });

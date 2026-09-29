@@ -2,11 +2,14 @@
 // answers, plan, tool calls, allow once / reject once, base protection's automatic denies, cancel, model changes,
 // keys from plugin secrets (masked) and cleanup.
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { AcpService } from '../src/service/acpService.ts';
+import { trimItems } from '../src/shared/view.ts';
 
 const FAKE = new URL('./fixtures/fake-acp-agent.mjs', import.meta.url).pathname;
 const base = realpathSync(mkdtempSync(join(tmpdir(), 'acp-service-')));
@@ -171,4 +174,53 @@ test('an API key comes only from this plugin\'s secrets, reaches only that agent
   assert.equal(answer.account, 'key');
   assert.equal(answer.items.at(-1).text, 'key=••••', 'the agent got the key; the page sees it masked');
   assert.doesNotMatch(JSON.stringify(answer), /AIza-fake/);
+});
+
+test('the whole prompt is kept in the transcript, not a silent cut', async t => {
+  const { service, view, ready } = setup(t);
+  const { sessionId } = await service.start({ agentId: 'custom', cwd: project, command: FAKE });
+  await ready(sessionId);
+  service.confirm({ sessionId, model: 'fake-small' });
+  const text = `${'q'.repeat(5_000)} end`;
+  service.prompt({ sessionId, text });
+  assert.equal(view(sessionId).items.at(-1).text, text);
+  await until(() => view(sessionId), v => v.phase !== 'running');
+});
+
+test('parallel starts with a saved key cannot pass the conversation limit while the key is read', async t => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const host = fakeHost();
+  const read = host.callHost;
+  host.callHost = async (method, params) => method === 'secrets.get' ? (await gate, 'fake-key-for-tests-0123') : read(method, params);
+  // Agents that never answer: the limit is about processes, not about a finished handshake.
+  const spawn = () => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.stdin = new PassThrough();
+    child.kill = () => { queueMicrotask(() => child.emit('exit', 0)); return true; };
+    return child;
+  };
+  const service = new AcpService({ host, path: PATH, home, acp: { spawn } });
+  t.after(async () => { for (const view of (await service.state()).sessions) await service.close({ sessionId: view.id }).catch(() => undefined); });
+  const settled = Promise.allSettled(Array.from({ length: 9 }, () => service.start({ agentId: 'gemini', cwd: project, account: 'key' })));
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  release();
+  const results = await settled;
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 8);
+  assert.match(results.find(r => r.status === 'rejected').reason.message, /At most 8 conversations/);
+  // A closing conversation still counts until its agent has stopped.
+  const [first] = (await service.state()).sessions;
+  const closing = service.close({ sessionId: first.id });
+  await assert.rejects(service.start({ agentId: 'gemini', cwd: project, account: 'key' }), /At most 8/);
+  await closing;
+});
+
+test('the transcript drops its oldest items but never a permission still waiting for an answer', () => {
+  const items = [{ id: 'p', type: 'permission', state: 'pending' }, { id: 'done', type: 'permission', state: 'allowed' }];
+  for (let i = 0; i < 300; i++) items.push({ id: `n${i}`, type: 'notice', tone: 'info', text: String(i) });
+  trimItems(items, 300);
+  assert.equal(items.length, 300);
+  assert.equal(items[0].id, 'p');
+  assert.equal(items.some(item => item.id === 'done'), false);
+  assert.equal(items.at(-1).id, 'n299');
 });

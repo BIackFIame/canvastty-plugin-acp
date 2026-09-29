@@ -6,15 +6,14 @@ import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
 import type { Host } from '../rpc.ts';
-import type { AgentView, DiffView, Item, ServiceState, SessionView } from '../shared/view.ts';
+import { MAX_ITEMS, trimItems, type AgentView, type DiffView, type Item, type ServiceState, type SessionView } from '../shared/view.ts';
 import { AcpClient, type AcpOptions, type AcpPermissionOption, type AcpToolDetail } from './acpClient.ts';
 import { AGENTS, CUSTOM_ID, findOnPath, parseCustomCommand } from './agents.ts';
-import { checkAcpPermission, commandOf } from './tier1.ts';
+import { MaskedText, maskText } from './mask.ts';
+import { checkAcpPermission, commandOf, targetsOf } from './tier1.ts';
 
 const MAX_SESSIONS = 8;
-const MAX_ITEMS = 300;
 const MAX_AGENT_TEXT = 100_000;
-const MAX_USER_TEXT = 4_000;
 const FLUSH_MS = 40;
 const KEY_PREFIX = 'key.';
 
@@ -25,6 +24,8 @@ interface Entry {
   permissions: Map<string, { itemId: string; options: AcpPermissionOption[] }>;
   tools: Map<string, string>;
   planItemId: string | null;
+  /** The agent answer being streamed into the last item, masked as it grows. */
+  answer: { itemId: string; text: MaskedText } | null;
   dirty: Set<string>;
   flush: ReturnType<typeof setTimeout> | null;
   closing: boolean;
@@ -44,6 +45,8 @@ export class AcpService {
   private readonly sessions = new Map<string, Entry>();
   private baseProtection = true;
   private loaded: Promise<void>;
+  /** Starts past the session limit check that have not added their conversation yet. */
+  private starting = 0;
 
   constructor(options: ServiceOptions) {
     this.options = options;
@@ -73,7 +76,13 @@ export class AcpService {
 
   async start(params: Record<string, unknown>): Promise<{ sessionId: string }> {
     await this.loaded;
-    if ([...this.sessions.values()].filter(entry => !entry.closing).length >= MAX_SESSIONS) throw new Error(`At most ${MAX_SESSIONS} conversations at once; close one first.`);
+    // A start holds its place from here across its own awaits; a closing conversation counts until its agent stopped.
+    if (this.sessions.size + this.starting >= MAX_SESSIONS) throw new Error(`At most ${MAX_SESSIONS} conversations at once; close one first.`);
+    this.starting++;
+    try { return await this.open(params); } finally { this.starting--; }
+  }
+
+  private async open(params: Record<string, unknown>): Promise<{ sessionId: string }> {
     const agentId = String(params.agentId ?? '');
     const account = params.account === 'key' ? 'key' : 'own';
     const cwd = folder(params.cwd);
@@ -101,7 +110,7 @@ export class AcpService {
     const id = randomUUID();
     const entry: Entry = {
       view: { id, agentId, agentName: name, cwd, account, phase: 'starting', stopReason: null, error: null, models: [], effectiveModel: null, confirmed: null, items: [], rev: 0 },
-      client: null, secrets, permissions: new Map(), tools: new Map(), planItemId: null, dirty: new Set(), flush: null, closing: false
+      client: null, secrets, permissions: new Map(), tools: new Map(), planItemId: null, answer: null, dirty: new Set(), flush: null, closing: false
     };
     this.sessions.set(id, entry);
     try {
@@ -177,7 +186,8 @@ export class AcpService {
     const text = params.text;
     this.client(entry).send(text as string);
     entry.planItemId = null;
-    this.push(entry, { id: randomUUID(), type: 'user', text: this.mask(entry, String(text).slice(0, MAX_USER_TEXT)) });
+    // The whole prompt, as sent (send() bounds it).
+    this.push(entry, { id: randomUUID(), type: 'user', text: this.mask(entry, text as string) });
     return { ok: true };
   }
 
@@ -266,23 +276,29 @@ export class AcpService {
       title: this.mask(entry, detail.title ?? 'Tool call'),
       kind: detail.kind ?? 'other',
       command: command ? this.mask(entry, command.slice(0, 2_000)) : null,
-      locations: detail.locations.slice(0, 8).map(path => this.mask(entry, path)),
+      locations: targetsOf(detail).slice(0, 8).map(path => this.mask(entry, path)),
       diffs: detail.diffs.slice(0, 8).map(diff => ({ path: this.mask(entry, diff.path), oldText: diff.oldText === null ? null : this.mask(entry, diff.oldText), newText: this.mask(entry, diff.newText), truncated: detail.contentTruncated }))
     };
   }
 
   private appendAgentText(entry: Entry, text: string): void {
     const last = entry.view.items.at(-1);
-    if (last?.type === 'agent') {
-      last.text = this.mask(entry, (last.text + text).slice(-MAX_AGENT_TEXT));
+    if (last?.type === 'agent' && entry.answer?.itemId === last.id) {
+      entry.answer.text.append(text);
+      last.text = entry.answer.text.text;
       this.touch(entry, last.id);
-    } else this.push(entry, { id: randomUUID(), type: 'agent', text: this.mask(entry, text) });
+      return;
+    }
+    const answer = { itemId: randomUUID(), text: new MaskedText(entry.secrets, MAX_AGENT_TEXT) };
+    answer.text.append(text);
+    entry.answer = answer;
+    this.push(entry, { id: answer.itemId, type: 'agent', text: answer.text.text });
   }
 
+  /** Adds an item; past the limit the oldest go, except permissions still waiting for an answer. */
   private push(entry: Entry, item: Item): void {
-    const items = entry.view.items;
-    items.push(item);
-    while (items.length > MAX_ITEMS) items.shift();
+    entry.view.items.push(item);
+    trimItems(entry.view.items, MAX_ITEMS);
     this.touch(entry, item.id);
   }
   private replace(entry: Entry, item: Item): void {
@@ -309,11 +325,7 @@ export class AcpService {
     }, FLUSH_MS);
   }
 
-  private mask(entry: Entry, text: string): string {
-    let out = text;
-    for (const secret of entry.secrets) if (secret.length >= 4) out = out.split(secret).join('••••');
-    return out;
-  }
+  private mask(entry: Entry, text: string): string { return maskText(text, entry.secrets); }
 
   /** The saved key of an agent, or null (also when the OS cannot decrypt plugin secrets). CanvasTTY masks it. */
   private async secret(agentId: string): Promise<string | null> {
