@@ -10,7 +10,7 @@ import { MAX_ITEMS, trimItems, type AgentView, type DiffView, type Item, type Se
 import { AcpClient, type AcpOptions, type AcpPermissionOption, type AcpToolDetail } from './acpClient.ts';
 import { AGENTS, CUSTOM_ID, findOnPath, parseCustomCommand } from './agents.ts';
 import { MaskedText, maskText } from './mask.ts';
-import { checkAcpPermission, commandOf, targetsOf } from './tier1.ts';
+import { acpPrivateData, checkAcpPermission, commandOf, targetsOf } from './tier1.ts';
 
 const MAX_SESSIONS = 8;
 const MAX_AGENT_TEXT = 100_000;
@@ -37,6 +37,8 @@ export interface ServiceOptions {
   /** For tests: PATH to detect agents on and HOME for base protection. */
   path?: string;
   home?: string;
+  /** The plugin's data folder from canvastty.initialize: `<userData>/plugin-data/<id>` names CanvasTTY's private data. */
+  dataDir?: string;
 }
 
 export class AcpService {
@@ -48,8 +50,11 @@ export class AcpService {
   /** Starts past the session limit check that have not added their conversation yet. */
   private starting = 0;
 
+  private readonly privateData;
+
   constructor(options: ServiceOptions) {
     this.options = options;
+    this.privateData = acpPrivateData(options.dataDir);
     this.host = options.host;
     this.loaded = this.host.callHost('storage.get', { key: 'baseProtection' })
       .then(value => { if (value === false) this.baseProtection = false; }, () => undefined);
@@ -109,7 +114,7 @@ export class AcpService {
     } else if (keyEnv) delete environment[keyEnv];
     const id = randomUUID();
     const entry: Entry = {
-      view: { id, agentId, agentName: name, cwd, account, phase: 'starting', stopReason: null, error: null, models: [], effectiveModel: null, confirmed: null, items: [], rev: 0 },
+      view: { id, agentId, agentName: name, cwd, account, profile: 'agent-config', phase: 'starting', stopReason: null, error: null, models: [], effectiveModel: null, confirmed: null, items: [], rev: 0 },
       client: null, secrets, permissions: new Map(), tools: new Map(), planItemId: null, answer: null, dirty: new Set(), flush: null, closing: false
     };
     this.sessions.set(id, entry);
@@ -232,7 +237,7 @@ export class AcpService {
       id: randomUUID(), type: 'permission', token, title: shown.title, kind: shown.kind, command: shown.command, locations: shown.locations, diffs: shown.diffs,
       canAllow: !!allow, canReject: !!reject, state: 'pending'
     };
-    const verdict = this.baseProtection ? checkAcpPermission(detail, entry.view.cwd, this.options.home ?? homedir()) : null;
+    const verdict = this.baseProtection ? checkAcpPermission(detail, entry.view.cwd, this.options.home ?? homedir(), this.privateData) : null;
     const client = this.client(entry);
     if (verdict) {
       if (reject) client.decide(token, reject.optionId, 'reject_once'); else client.dismiss(token);

@@ -1,9 +1,10 @@
-// Copied unchanged from CanvasTTY core (core2/10-auto-profile 012baaa, src/main/services/safety/baseProtection.ts). The core runs these
-// tier-1 deny rules for its own cards' hooks but offers no host method for a plugin to ask, so ACP permission
-// requests (which never pass a core hook) are checked here with the same code. Keep in sync with core.
+// Copied from CanvasTTY core (fix/agent-containment 57f5ca7, src/main/services/safety/baseProtection.ts); only the import of isPathInside
+// differs. The core has no host method for a plugin to ask base protection, so ACP permission requests (which never
+// pass a core hook) are checked here with the same code. Keep in sync: tests/base-protection-parity.test.mjs.
 import { tmpdir } from 'node:os';
-import { isAbsolute, relative } from 'node:path';
-import { analyzeAction, commandFromArgv, realish, type HardFacts, type ToolAction } from './commandFacts.ts';
+import { join } from 'node:path';
+import { isPathInside } from './path-inside.mjs';
+import { analyzeAction, commandFromArgv, realish, type HardFacts, type PrivateData, type ToolAction } from './commandFacts.ts';
 
 /**
  * Base protection: a small set of deny-only rules the core applies to every local agent tool call it sees through
@@ -12,18 +13,20 @@ import { analyzeAction, commandFromArgv, realish, type HardFacts, type ToolActio
  * model: local rules only, no git, no network.
  */
 
-export const BASE_DENY_RULES = ['elevation', 'pipe-to-shell', 'download-exec', 'disk', 'fork-bomb', 'delete-outside', 'write-outside'] as const;
+const BASE_DENY_RULES = ['app-private', 'elevation', 'pipe-to-shell', 'download-exec', 'disk', 'fork-bomb', 'delete-outside', 'write-outside', 'unknown-target'] as const;
 export type BaseDenyRule = typeof BASE_DENY_RULES[number];
 
 /** What the model reads: why the call was refused and what to do instead. */
 const DENY_MESSAGES: Readonly<Record<BaseDenyRule, string>> = {
+  'app-private': 'CanvasTTY blocked this: it reads CanvasTTY\'s own access tokens or secret stores, or talks to its control socket. Agents can\'t control CanvasTTY this way, and guessing its protocol will not work. If you need other agents, ask the person to start you from CanvasTTY\'s launcher with the Orchestrator role: you will then get the canvastty_agents tools: list_providers shows which agents CanvasTTY can launch, then spawn_agent, wait_for_agent and get_agent_result. Do not search the filesystem for agent CLIs or their configuration. Otherwise continue your task without controlling CanvasTTY.',
   elevation: 'CanvasTTY blocked this command: it asks for administrator rights (sudo, doas, runas). Do the work without elevation; if the task truly needs it, stop and ask the person to run that step.',
   'pipe-to-shell': 'CanvasTTY blocked this command: it pipes downloaded or generated text straight into a shell or interpreter. Download the file first, show what it contains, and ask the person before running it.',
   'download-exec': 'CanvasTTY blocked this command: it downloads code and runs it in one step. Download the file first, show what it contains, and ask the person before running it.',
   disk: 'CanvasTTY blocked this command: it erases, formats or writes a disk directly. Do not do this; ask the person if disk changes are really needed.',
   'fork-bomb': 'CanvasTTY blocked this command: it would exhaust the computer\'s processes. Do not run it.',
   'delete-outside': 'CanvasTTY blocked this command: it deletes files outside the project folder (or the folder itself). Delete only inside the project; if something elsewhere must go, ask the person.',
-  'write-outside': 'CanvasTTY blocked this command: it writes outside the project folder. Keep changes inside the project; if a file elsewhere must change, ask the person.'
+  'write-outside': 'CanvasTTY blocked this command: it writes outside the project folder. Keep changes inside the project; if a file elsewhere must change, ask the person.',
+  'unknown-target': 'CanvasTTY blocked this command: it deletes or moves a path held in a shell variable or command output that CanvasTTY cannot resolve, so it cannot tell whether the path is inside the project folder. Write the path out, or set the variable in the same command to a path inside the project, and run it again.'
 };
 const TEMP_WRITE_MESSAGE = 'CanvasTTY blocked this command: it writes to the temporary folder (/tmp or $TMPDIR), which is outside the project folder. Make a scratch folder inside the project instead (for example ./tmp, added to .gitignore if needed) and use that; if a file elsewhere must change, ask the person.';
 
@@ -80,8 +83,24 @@ export function actionFromHook(toolName: string, toolInput: unknown, preview: st
   return { kind: 'edit', command: null, commandCwd: null, paths: path ? [path] : [] };
 }
 
+/**
+ * CanvasTTY's own private data under its userData folder (the app passes `app.getPath('userData')`; tests pass a
+ * temporary folder): the control token and descriptor, the gateways' connection records and sockets, the secret
+ * stores, the per-account homes and the prepared launch runs. Its settings and layouts are not listed.
+ */
+export function canvasTtyPrivateData(userDataPath: string): PrivateData {
+  const names = ['agent-control', join('browser', 'runtime'), join('lifecycle', 'runtime'), join('orchestration', 'runtime'),
+    'provider-secrets.bin', 'plugin-secrets', 'account-homes', 'github-oauth.json', 'launch-runs'];
+  return {
+    appRoots: [userDataPath],
+    paths: names.map(name => join(userDataPath, name)),
+    markers: ['agent-control', 'provider-secrets', 'plugin-secrets', 'account-homes', 'github-oauth']
+  };
+}
+
 /** The first deny rule a set of facts breaks, in a fixed order. */
 export function denyRule(facts: HardFacts): BaseDenyRule | null {
+  if (facts.appPrivate) return 'app-private';
   if (facts.elevation) return 'elevation';
   if (facts.pipeToShell) return 'pipe-to-shell';
   if (facts.downloadExec) return 'download-exec';
@@ -89,6 +108,7 @@ export function denyRule(facts: HardFacts): BaseDenyRule | null {
   if (facts.forkBomb) return 'fork-bomb';
   if (facts.deletesOutside) return 'delete-outside';
   if (facts.writesOutside) return 'write-outside';
+  if (facts.unknownTarget) return 'unknown-target';
   return null;
 }
 
@@ -100,6 +120,8 @@ export function denyRule(facts: HardFacts): BaseDenyRule | null {
 export function checkBaseProtection(input: {
   toolName: string; toolInput: unknown; preview?: string | null; root: string; commandCwd?: string | null;
   home?: string; agentRoots?: readonly string[];
+  /** CanvasTTY's own private data (canvasTtyPrivateData); its socket folders are known without it. */
+  privateData?: PrivateData;
 }): BaseVerdict | null {
   try {
     const action = actionFromHook(input.toolName, input.toolInput, input.preview ?? null);
@@ -108,7 +130,8 @@ export function checkBaseProtection(input: {
     if (!action.commandCwd && input.commandCwd) action.commandCwd = input.commandCwd;
     const facts = analyzeAction(action, input.root, {
       ...(input.home ? { home: input.home } : {}),
-      ...(input.agentRoots ? { agentRoots: input.agentRoots } : {})
+      ...(input.agentRoots ? { agentRoots: input.agentRoots } : {}),
+      ...(input.privateData ? { privateData: input.privateData } : {})
     });
     const rule = denyRule(facts);
     if (!rule) return null;
@@ -129,7 +152,7 @@ function temporaryRoots(): string[] {
   return [...roots];
 }
 
-const within = (path: string, root: string): boolean => { const rel = relative(root, path); return rel === '' || !rel.startsWith('..') && !isAbsolute(rel); };
+const within = (path: string, root: string): boolean => isPathInside(root, path);
 
 function writesOnlyToTemp(facts: HardFacts): boolean {
   if (facts.deletesOutside || !facts.outsideWrites.length) return false;

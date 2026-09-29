@@ -1,6 +1,6 @@
-// Copied unchanged from CanvasTTY core (core2/10-auto-profile 012baaa, src/main/services/safety/shellParse.ts). The core runs these
-// tier-1 deny rules for its own cards' hooks but offers no host method for a plugin to ask, so ACP permission
-// requests (which never pass a core hook) are checked here with the same code. Keep in sync with core.
+// Copied from CanvasTTY core (fix/agent-containment 57f5ca7, src/main/services/safety/shellParse.ts); only the import of isPathInside
+// differs. The core has no host method for a plugin to ask base protection, so ACP permission requests (which never
+// pass a core hook) are checked here with the same code. Keep in sync: tests/base-protection-parity.test.mjs.
 /**
  * A bounded, conservative shell lexer for base protection. It never runs anything and never expands anything:
  * it only tells code what a command *could* do. Whatever it cannot read with certainty is a fact against the

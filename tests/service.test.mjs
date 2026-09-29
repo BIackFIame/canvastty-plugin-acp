@@ -172,6 +172,7 @@ test('an API key comes only from this plugin\'s secrets, reaches only that agent
   service.confirm({ sessionId: keyed, model: 'fake-small' });
   const answer = await turn(keyed, 'env');
   assert.equal(answer.account, 'key');
+  assert.equal(answer.profile, 'agent-config', 'the conversation says the agent follows its own permission config');
   assert.equal(answer.items.at(-1).text, 'key=••••', 'the agent got the key; the page sees it masked');
   assert.doesNotMatch(JSON.stringify(answer), /AIza-fake/);
 });

@@ -20,7 +20,8 @@ const STRINGS = {
     title: 'ACP conversations', lead: 'Talk to ACP agents installed on this computer. The agent runs in its own folder as its own process; CanvasTTY never installs an agent and never starts a sign-in.',
     newConversation: 'New conversation', agent: 'Agent', other: 'Other: your ACP command', command: 'Command (full path, then arguments)', folder: 'Project folder (full path)',
     account: 'Account', own: 'Its own sign-in', key: (name: string) => `API key saved here (${name})`, start: 'Start', noAgents: 'No ACP agent found on PATH (kimi, cursor-agent, gemini, qwen, opencode, claude-agent-acp, codex-acp). Use "Other" for another ACP command.',
-    base: 'Base protection: block sudo, pipe-to-shell, download-and-run, disk commands, fork bombs, and writes or deletes outside the project folder, before you are asked.',
+    base: 'Base protection: block sudo, pipe-to-shell, download-and-run, disk commands, fork bombs, writes or deletes outside the project folder, deletes or moves of a path it cannot resolve, and access to CanvasTTY\'s own tokens and secrets, before you are asked.',
+    profile: 'profile: agent\'s own config', profileHint: 'CanvasTTY\'s launch profiles and hooks do not reach an ACP agent: it follows its own permission settings. Its permission requests come here (allow or reject once), after base protection.',
     keys: 'Keys', keysLead: 'Saved encrypted in this plugin, passed only to that agent as its variable, and masked everywhere. They are never shown again.', save: 'Save', remove: 'Remove', saved: 'saved', notSaved: 'none',
     model: 'Model', noModels: 'The agent offers no model choice', confirm: 'Confirm', confirmLine: (agent: string, account: string, model: string) => `${agent} · ${account} · ${model}`,
     agentDefault: 'agent default', confirmed: 'Confirmed', confirmFirst: 'Confirm the agent, account and model before the first prompt.',
@@ -34,7 +35,8 @@ const STRINGS = {
     title: 'Диалоги ACP', lead: 'Разговор с агентами ACP, установленными на этом компьютере. Агент работает в своей папке отдельным процессом; CanvasTTY не устанавливает агентов и не начинает вход в аккаунт.',
     newConversation: 'Новый диалог', agent: 'Агент', other: 'Другое: своя команда ACP', command: 'Команда (полный путь, затем аргументы)', folder: 'Папка проекта (полный путь)',
     account: 'Аккаунт', own: 'Собственный вход агента', key: (name: string) => `Ключ API, сохранённый здесь (${name})`, start: 'Начать', noAgents: 'В PATH нет агентов ACP (kimi, cursor-agent, gemini, qwen, opencode, claude-agent-acp, codex-acp). Для другой команды ACP выберите «Другое».',
-    base: 'Базовая защита: sudo, передача скачанного в оболочку, скачать-и-запустить, команды для дисков, fork-бомбы, запись и удаление вне папки проекта блокируются до вопроса вам.',
+    base: 'Базовая защита: sudo, передача скачанного в оболочку, скачать-и-запустить, команды для дисков, fork-бомбы, запись и удаление вне папки проекта, удаление или перенос пути, который нельзя определить, и доступ к собственным токенам и секретам CanvasTTY блокируются до вопроса вам.',
+    profile: 'профиль: собственная настройка агента', profileHint: 'Профили запуска и хуки CanvasTTY не действуют на агента ACP: он следует своим настройкам разрешений. Его запросы разрешений приходят сюда (разрешить или отклонить один раз), после базовой защиты.',
     keys: 'Ключи', keysLead: 'Хранятся зашифрованными в этом плагине, передаются только своему агенту в его переменной и везде маскируются. Повторно не показываются.', save: 'Сохранить', remove: 'Удалить', saved: 'сохранён', notSaved: 'нет',
     model: 'Модель', noModels: 'Агент не предлагает выбор модели', confirm: 'Подтвердить', confirmLine: (agent: string, account: string, model: string) => `${agent} · ${account} · ${model}`,
     agentDefault: 'модель агента по умолчанию', confirmed: 'Подтверждено', confirmFirst: 'Перед первым сообщением подтвердите агента, аккаунт и модель.',
@@ -201,6 +203,7 @@ function renderConversation(view: SessionView, changed: Item[], all = false): vo
   const accountText = view.account === 'key' ? t.key('API') : t.own;
   section.querySelector('.meta')!.replaceChildren(
     el('strong', { textContent: view.agentName }), ` · ${view.cwd} · ${accountText} · `,
+    el('span', { className: 'profile', title: t.profileHint, textContent: t.profile }), ' · ',
     el('span', { className: `phase phase--${view.phase}`, textContent: `${t.phases[view.phase] ?? view.phase}${view.stopReason ? ` (${t.stops[view.stopReason] ?? view.stopReason})` : ''}` }),
     ...(view.error ? [el('div', { className: 'error', role: 'alert', textContent: view.error })] : []));
   section.querySelector('.model')!.replaceChildren(modelRow(view, accountText));

@@ -38,6 +38,11 @@ export interface SessionView {
   cwd: string;
   /** 'own' = the CLI's own sign-in (CanvasTTY never starts a login), 'key' = the API key saved in this plugin. */
   account: 'own' | 'key';
+  /**
+   * Whose permission settings the agent follows: always its own config. CanvasTTY's launch profiles (normal, auto…)
+   * and its hooks do not reach an ACP agent; its permission requests come to this page after base protection.
+   */
+  profile: 'agent-config';
   phase: Phase;
   stopReason: string | null;
   error: string | null;

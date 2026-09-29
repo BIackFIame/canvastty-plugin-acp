@@ -13,18 +13,18 @@
   "coreFiles": [
     {
       "path": "README.md",
-      "bytes": 3007,
-      "sha256": "34e975e1f51c77e7020c1debe923c3db947539c5872efccf01954b851ad6f64d"
+      "bytes": 3626,
+      "sha256": "8bb76c0233431420d3e4f228842d7bebfc52d4ce842373037e10435023a7139a"
     },
     {
       "path": "README.ru.md",
-      "bytes": 4986,
-      "sha256": "ed543b61259d8ba23decd0728cd6db2e71d2e0415215ab402a0fb176d74471f9"
+      "bytes": 5968,
+      "sha256": "9b326704642f06b76156757b0f75a43bf1875d4f2a62c9959e7107614f055aac"
     },
     {
       "path": "services/acp.mjs",
-      "bytes": 94275,
-      "sha256": "f6e0c0213bb506d5e25043fd485e162944eb25f76079b2d92efaf36d5d996a33"
+      "bytes": 121109,
+      "sha256": "a4b527f87c7c36129f5092d81d310f4365b430d72e7de339b5bc6d3bf31313c2"
     },
     {
       "path": "app/acp.html",
@@ -33,8 +33,8 @@
     },
     {
       "path": "app/acp.js",
-      "bytes": 27874,
-      "sha256": "c16e2b170da3d74ea350ad769872743c34e9f9b3e53b5cd6d041561676f9bca8"
+      "bytes": 30022,
+      "sha256": "21b47b1ef2f06276388c409a9bf327a2d7110434a0fadbd62dc1b054a5c5e7b4"
     },
     {
       "path": "app/acp.css",

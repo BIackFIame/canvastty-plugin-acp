@@ -13,7 +13,10 @@ process.on('SIGTERM', () => process.exit(0));
 process.on('SIGINT', () => process.exit(0));
 
 serve({
-  onInitialize: (_params, host) => { service = new AcpService({ host }); resolveReady(service); },
+  onInitialize: (params, host) => {
+    service = new AcpService({ host, ...(typeof params.dataDir === 'string' ? { dataDir: params.dataDir } : {}) });
+    resolveReady(service);
+  },
   methods: {
     state: async () => (await ready).state(),
     session: async params => (await ready).session(params.sessionId),

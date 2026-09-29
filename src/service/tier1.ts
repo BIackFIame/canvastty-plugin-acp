@@ -1,7 +1,8 @@
 // Base protection for ACP permission requests: CanvasTTY core's tier-1 deny rules (copied in src/safety), applied to
 // what an ACP tool call asks for. It only ever denies; anything it cannot read is left to the person.
-import { checkBaseProtection, type BaseVerdict } from '../safety/baseProtection.ts';
-import { commandFromArgv } from '../safety/commandFacts.ts';
+import { basename, dirname, isAbsolute } from 'node:path';
+import { canvasTtyPrivateData, checkBaseProtection, type BaseVerdict } from '../safety/baseProtection.ts';
+import { commandFromArgv, type PrivateData } from '../safety/commandFacts.ts';
 import { PATH_KEYS, type AcpToolDetail } from './acpClient.ts';
 
 /** A base-protection deny, or the deny for a request whose command or target could not be read in full. */
@@ -31,9 +32,19 @@ export function targetsOf(detail: AcpToolDetail): string[] {
   return [...paths];
 }
 
+/**
+ * CanvasTTY's own private data (tokens, secret stores, account homes, sockets), as the core passes it to base
+ * protection: the plugin's data folder is `<userData>/plugin-data/<pluginId>`. Anything else names no folder (the
+ * socket folders are still known without it).
+ */
+export function acpPrivateData(dataDir: string | undefined): PrivateData | undefined {
+  if (!dataDir || !isAbsolute(dataDir) || basename(dirname(dataDir)) !== 'plugin-data') return undefined;
+  return canvasTtyPrivateData(dirname(dirname(dataDir)));
+}
+
 /** The deny for one ACP permission request in folder `root`, or null (no opinion). */
-export function checkAcpPermission(detail: AcpToolDetail, root: string, home?: string): AcpVerdict | null {
-  const base = { root, ...(home ? { home } : {}) };
+export function checkAcpPermission(detail: AcpToolDetail, root: string, home?: string, privateData?: PrivateData): AcpVerdict | null {
+  const base = { root, ...(home ? { home } : {}), ...(privateData ? { privateData } : {}) };
   if (detail.rawInputIncomplete && detail.kind && CHECKED_KINDS.has(detail.kind)) return UNREADABLE;
   const input = record(detail.rawInput);
   const cwd = typeof input?.cwd === 'string' ? input.cwd : null;
