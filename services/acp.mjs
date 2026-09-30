@@ -8,7 +8,9 @@ var RPC_LIMITS = Object.freeze({
   hostCalls: 64,
   activeHandlers: 64,
   /** CanvasTTY waits 2 s after canvastty.shutdown before SIGTERM. */
-  drainMs: 1500
+  drainMs: 1500,
+  /** Events and logs held while the host is not reading, at most. */
+  outboundBytes: 8 * 1048576
 });
 function serve({ methods, notifications = {}, onInitialize, input = process.stdin, output = process.stdout, exit = (code) => process.exit(code), limits = {} }) {
   const limit = { ...RPC_LIMITS, ...limits };
@@ -18,9 +20,60 @@ function serve({ methods, notifications = {}, onInitialize, input = process.stdi
   let stopping = false;
   let hostGone = false;
   let onIdle = null;
-  const send = (message) => {
-    output.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}
-`);
+  const queue = [];
+  let held = 0;
+  let blocked = false;
+  let dropped = 0;
+  let onFlushed = null;
+  const write = (text) => {
+    if (output.write(text) === false && typeof output.once === "function") {
+      blocked = true;
+      output.once("drain", flush);
+    }
+  };
+  function flush() {
+    blocked = false;
+    while (queue.length && !blocked) {
+      const frame = queue.shift();
+      if (frame.droppable) held -= frame.bytes;
+      write(frame.text);
+    }
+    if (blocked) return;
+    if (dropped) {
+      const count = dropped;
+      dropped = 0;
+      send({ method: "log", params: { level: "warn", message: `Dropped ${count} events or logs while the host was not reading.` } }, true);
+    }
+    if (!blocked && !queue.length) onFlushed?.();
+  }
+  const send = (message, droppable = false) => {
+    const text = `${JSON.stringify({ jsonrpc: "2.0", ...message })}
+`;
+    const bytes = Buffer.byteLength(text);
+    if (bytes > limit.frameBytes && message.method !== "log") return false;
+    if (!blocked) {
+      write(text);
+      return true;
+    }
+    if (droppable) {
+      for (let at = 0; held + bytes > limit.outboundBytes && at < queue.length; ) {
+        const frame = queue[at];
+        if (!frame.droppable) {
+          at++;
+          continue;
+        }
+        held -= frame.bytes;
+        queue.splice(at, 1);
+        dropped++;
+      }
+      if (held + bytes > limit.outboundBytes) {
+        dropped++;
+        return true;
+      }
+      held += bytes;
+    }
+    queue.push({ text, bytes, droppable });
+    return true;
   };
   const host = {
     callHost: (method, params) => new Promise((resolve2, reject) => {
@@ -38,10 +91,18 @@ function serve({ methods, notifications = {}, onInitialize, input = process.stdi
         reject(new Error(`The host did not answer ${method} in time.`));
       }, limit.hostCallMs);
       pending.set(id, { resolve: resolve2, reject, timer });
-      send({ id, method, params });
+      if (!send({ id, method, params })) {
+        clearTimeout(timer);
+        pending.delete(id);
+        reject(new Error(`The ${method} request is larger than the frame limit.`));
+      }
     }),
-    log: (level, message) => send({ method: "log", params: { level, message: String(message).slice(0, 500) } }),
-    emit: (event, data) => send({ method: "event", params: { event, data } })
+    log: (level, message) => {
+      send({ method: "log", params: { level, message: String(message).slice(0, 500) } }, true);
+    },
+    emit: (event, data) => {
+      if (!send({ method: "event", params: { event, data } }, true)) host.log("warn", `Dropped a ${String(event).slice(0, 80)} event larger than the frame limit.`);
+    }
   };
   const record3 = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : {};
   const errorText = (error) => error instanceof Error ? error.message : String(error);
@@ -55,10 +116,17 @@ function serve({ methods, notifications = {}, onInitialize, input = process.stdi
   const stop = () => {
     if (stopping) return;
     stopping = true;
-    const timer = setTimeout(() => exit(0), limit.drainMs);
-    onIdle = () => {
+    let exited = false;
+    const finish = () => {
+      if (exited) return;
+      exited = true;
       clearTimeout(timer);
       exit(0);
+    };
+    const timer = setTimeout(finish, limit.drainMs);
+    onIdle = () => {
+      if (blocked || queue.length) onFlushed = finish;
+      else finish();
     };
     if (active === 0) onIdle();
   };
@@ -98,7 +166,9 @@ function serve({ methods, notifications = {}, onInitialize, input = process.stdi
         if (!handler) throw Object.assign(new Error(`Unknown method: ${method}`), { code: -32601 });
         return handler(record3(message.params), host);
       }).then(
-        (result) => send({ id: message.id, result: result ?? null }),
+        (result) => {
+          if (!send({ id: message.id, result: result ?? null })) send({ id: message.id, error: { code: -32e3, message: "The answer is larger than the frame limit." } });
+        },
         (error2) => send({ id: message.id, error: { code: error2?.code ?? -32e3, message: errorText(error2).slice(0, 400) } })
       );
       return;

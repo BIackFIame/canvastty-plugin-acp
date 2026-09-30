@@ -23,8 +23,8 @@
     },
     {
       "path": "services/acp.mjs",
-      "bytes": 121109,
-      "sha256": "a4b527f87c7c36129f5092d81d310f4365b430d72e7de339b5bc6d3bf31313c2"
+      "bytes": 123263,
+      "sha256": "576641cf771e1e58cc15372339f77fb46750c290a143eb24a8306736c661066a"
     },
     {
       "path": "app/acp.html",
