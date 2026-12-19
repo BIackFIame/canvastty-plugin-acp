@@ -2,7 +2,7 @@
   "apiVersion": 2,
   "id": "canvastty-acp",
   "name": "CanvasTTY ACP",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Conversations with ACP agents (Agent Client Protocol) installed on this computer — Kimi, Cursor Agent, Gemini CLI, Qwen Code, OpenCode, and Claude Code or Codex through their ACP adapters — in a canvas app: streamed answers, plan, tool calls and diffs, permission requests answered allow once or reject once, and base protection that blocks dangerous commands first.",
   "description.ru": "Диалоги с агентами ACP (Agent Client Protocol), установленными на этом компьютере — Kimi, Cursor Agent, Gemini CLI, Qwen Code, OpenCode, а также Claude Code и Codex через их адаптеры ACP — в приложении на холсте: ответ по мере генерации, план, вызовы инструментов и диффы, запросы разрешений с ответом «один раз», базовая защита блокирует опасные команды первой.",
   "author": "CanvasTTY contributors",
@@ -13,18 +13,18 @@
   "coreFiles": [
     {
       "path": "README.md",
-      "bytes": 4722,
-      "sha256": "33282a7da1ca5aed8d4b5f891014c90306d9e8d99e614383baec73d7c256a3d8"
+      "bytes": 5024,
+      "sha256": "90b8c59c67de17718fc8eeef19f509c8c8b22406aaa0858b868737c9bcad2dc7"
     },
     {
       "path": "README.ru.md",
-      "bytes": 7684,
-      "sha256": "180cbe40801711f30dddf7a3e759e3296fa138edcd63dc007573616f041aff77"
+      "bytes": 8019,
+      "sha256": "6298cf3e2aadb509f33ee020c50c82dc6f1bd40904121a95135eb61edc7c16e5"
     },
     {
       "path": "services/acp.mjs",
-      "bytes": 123263,
-      "sha256": "576641cf771e1e58cc15372339f77fb46750c290a143eb24a8306736c661066a"
+      "bytes": 123823,
+      "sha256": "f2325f33ff91d47e181d2018805a7238577991961071855abbf2f3f79cbe3361"
     },
     {
       "path": "app/acp.html",
@@ -67,5 +67,8 @@
       }
     }
   ],
-  "settingsContribution": "conversations"
+  "settingsContribution": "conversations",
+  "platforms": [
+    "canvastty"
+  ]
 }

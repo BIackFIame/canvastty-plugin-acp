@@ -1,4 +1,4 @@
-// Copied unchanged from CanvasTTY core (fix/agent-containment 57f5ca7, src/agent-runtime/path-inside.mjs) for the base protection copy.
+// Copied unchanged from CanvasTTY core (v2.0.0 e007632, src/agent-runtime/path-inside.mjs) for the base protection copy.
 import { posix, win32 } from "node:path";
 
 /**

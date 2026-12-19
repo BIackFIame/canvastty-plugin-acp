@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
-Requires the CanvasTTY core with plugin API v2: the upcoming release after 1.7.0.
+- Target CanvasTTY 2.0.0, declare the CanvasTTY platform and document installation and integration checks.
+- The bundled base protection code follows CanvasTTY v2.0.0 (e007632).
+
+## Earlier development notes
 
 ### What you'll notice
 

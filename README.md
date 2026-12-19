@@ -1,6 +1,10 @@
 # CanvasTTY ACP
 
-> **Requires the CanvasTTY core with plugin API v2** (plugin services, launch contributors, session environments, decision hooks, plugin tools and card actions). CanvasTTY 1.7.0 and earlier do not have these extension points, so installing it there fails the manifest check.
+**Install in [CanvasTTY 2.0.0](https://github.com/howdeploy/CanvasTTY/releases/tag/v2.0.0)** · Plugin 0.1.1 · API v2
+
+In **Settings → Plugins**, paste `https://github.com/BIackFIame/canvastty-plugin-acp` and choose **Inspect**. Review the permissions before installing. To start the service, review its native code separately under **Settings → Agents → Extension native code**.
+
+The bundled base protection code follows CanvasTTY v2.0.0 (e007632).
 
 [English](README.md) · [Русский](README.ru.md)
 
@@ -12,7 +16,7 @@ Conversations with ACP agents (Agent Client Protocol: JSON-RPC over the agent's 
 - The ACP client runs in the plugin **service**: it starts the agent as its own child in its own process group, in the project folder you enter, and stops the whole group when the conversation closes or CanvasTTY stops the service. It offers the agent no file or terminal access of its own (`fs` and `terminal` capabilities off) and never starts a sign-in (only Cursor's documented existing-login check).
 - **Account and model**: an agent runs on its own sign-in, or on an API key saved in this plugin (Keys; encrypted by CanvasTTY, passed only to that agent as its variable, masked in everything the page shows and registered for CanvasTTY's redaction). Before the first prompt you confirm agent · account · model; if the agent switches model later, prompts wait for a new confirmation and a running turn is cancelled.
 - **The canvas app**: streamed answer, plan, tool calls with commands and diffs, permission requests answered **Allow once** or **Reject once** only (never "always"), **Cancel turn**, several conversations as tabs.
-- **Base protection** (on by default, switch in the page): CanvasTTY core's tier-1 deny rules — sudo and other elevation, piping into a shell, download-and-run, disk commands, fork bombs, writes or deletes outside the project folder, deletes or moves of a path held in a variable it cannot resolve, and access to CanvasTTY's own tokens, secret stores and sockets — answer a permission request before you see it (reject once). CanvasTTY core does not let plugins ask its decision hooks or base protection, so the same rules are copied into `src/safety` (from core `fix/agent-containment`; only an import differs). `tests/base-protection-parity.test.mjs` checks the copy against every case of the core's own base-protection tests (`tests/fixtures/base-protection-cases.json`), and with `CANVASTTY_REPO` set against the core live and file by file. Tool input over 16 KiB keeps its `command`, `args`, `cwd` and path fields, so the check still sees the target; an edit, move, delete or command whose own command or target is too large to read is rejected.
+- **Base protection** (on by default, switch in the page): CanvasTTY core's tier-1 deny rules — sudo and other elevation, piping into a shell, download-and-run, disk commands, fork bombs, writes or deletes outside the project folder, deletes or moves of a path held in a variable it cannot resolve, and access to CanvasTTY's own tokens, secret stores and sockets — answer a permission request before you see it (reject once). CanvasTTY core does not let plugins ask its decision hooks or base protection, so the same rules are copied into `src/safety` (from core `v2.0.0`; only an import differs). `tests/base-protection-parity.test.mjs` checks the copy against every case of the core's own base-protection tests (`tests/fixtures/base-protection-cases.json`), and with `CANVASTTY_REPO` set against the core live and file by file. Tool input over 16 KiB keeps its `command`, `args`, `cwd` and path fields, so the check still sees the target; an edit, move, delete or command whose own command or target is too large to read is rejected.
 - **Profile: the agent's own config.** CanvasTTY's launch profiles (normal, auto, YOLO…) and hooks do not reach an ACP agent; it follows its own permission settings, and each conversation says so next to the account.
 
 ## Limits
@@ -43,3 +47,9 @@ npm test
 ```
 
 After editing source files or either README, run `npm install`, then `npm run build` and repeat `npm test`. The build refreshes file sizes and SHA-256 digests in the [manifest](canvastty.plugin.json).
+
+To run integration checks, point to a local CanvasTTY checkout at tag `v2.0.0`.
+
+```sh
+CANVASTTY_REPO=/path/to/CanvasTTY npm test
+```
