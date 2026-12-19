@@ -13,13 +13,13 @@
   "coreFiles": [
     {
       "path": "README.md",
-      "bytes": 4322,
-      "sha256": "a579c2a6bc1fd917e844faa3bf525729e37d0e45ee7b55037e00245e57bf0fc5"
+      "bytes": 4722,
+      "sha256": "33282a7da1ca5aed8d4b5f891014c90306d9e8d99e614383baec73d7c256a3d8"
     },
     {
       "path": "README.ru.md",
-      "bytes": 7120,
-      "sha256": "c05d4451988fdeab3bfa04137492a2a3c11cff3ee3474c8e1c0e41097ad66fa8"
+      "bytes": 7684,
+      "sha256": "180cbe40801711f30dddf7a3e759e3296fa138edcd63dc007573616f041aff77"
     },
     {
       "path": "services/acp.mjs",
