@@ -1,4 +1,4 @@
-// Copied from CanvasTTY core (fix/agent-containment 57f5ca7, src/main/services/safety/commandFacts.ts); only the import of isPathInside
+// Copied from CanvasTTY core (v2.0.0 e007632, src/main/services/safety/commandFacts.ts); only the import of isPathInside
 // differs. The core has no host method for a plugin to ask base protection, so ACP permission requests (which never
 // pass a core hook) are checked here with the same code. Keep in sync: tests/base-protection-parity.test.mjs.
 import { realpathSync } from 'node:fs';
@@ -234,6 +234,8 @@ interface Acc {
   flags: { elevation: boolean; pipeToShell: boolean; downloadExec: boolean; disk: boolean; forkBomb: boolean; appPrivate: boolean; unknownTarget: boolean };
   depth: number;
   budget: number;
+  /** Nesting of argv inside wrappers (nohup, env, xargs, su -c, busybox …): bounded like substitutions. */
+  argvDepth: number;
   /** Paths still to be checked against CanvasTTY's private data (each costs a realpath). */
   privateBudget: number;
 }
@@ -327,7 +329,20 @@ function fetchesIn(text: string): boolean {
 }
 
 /** Words → what the command does. Returns the working directory after it (for `cd`). */
+/** More wrappers around one command than any real one has: what runs is not followed, and the call is refused. */
+const MAX_ARGV_DEPTH = 32;
+
 function analyzeArgv(argvWords: Word[], cwd: string | null, acc: Acc, stdin: Stdin, downloadedHere: Target[]): string | null {
+  if (acc.argvDepth >= MAX_ARGV_DEPTH) {
+    acc.flags.unknownTarget = true;
+    return cwd;
+  }
+  acc.argvDepth++;
+  try { return analyzeArgvOnce(argvWords, cwd, acc, stdin, downloadedHere); }
+  finally { acc.argvDepth--; }
+}
+
+function analyzeArgvOnce(argvWords: Word[], cwd: string | null, acc: Acc, stdin: Stdin, downloadedHere: Target[]): string | null {
   const argv = argvWords.map(word => word.text);
   const argv0 = argv[0]!;
   const program = programName(argv0);
@@ -612,7 +627,7 @@ function codePath(text: string, ctx: PathContext): string | null {
   let value = text.trim().replace(/^file:\/\//iu, '/');
   value = value.replace(/^(?:\$HOME|\$\{HOME\})(?=[\\/]|$)/u, ctx.home).replace(/^(?:\$TMPDIR|\$\{TMPDIR\})(?=[\\/]|$)/u, ctx.temp);
   if (value === '~' || value.startsWith('~/')) value = ctx.home + value.slice(1);
-  return value.startsWith('/') && value.length > 1 ? value : null;
+  return isAbsolute(value) && value.length > 1 ? value : null;
 }
 
 /** Paths inside a word or a program text: after `=` or `:` (`--unix-socket=P`, `UNIX-CONNECT:P`), quoted strings, bare tokens. */
@@ -620,9 +635,13 @@ function privateCandidates(text: string, ctx: PathContext): string[] {
   if (text.length > MAX_SCANNED_TEXT) text = text.slice(0, MAX_SCANNED_TEXT);
   const found = new Set<string>();
   const add = (value: string | undefined): void => { const path = value ? codePath(value, ctx) : null; if (path && found.size < 64) found.add(path); };
-  for (const match of text.matchAll(/[=:]((?:~|\$\{?(?:HOME|TMPDIR)\}?|\/)[^\s,;'"`()<>|&]*)/gu)) add(match[1]);
+  for (const match of text.matchAll(/[=:]((?:~|\$\{?(?:HOME|TMPDIR)\}?|[A-Za-z]:[\\/]|\\\\|\/)[^\s,;'"`()<>|&]*)/gu)) {
+    // An HTTP(S) authority is not a UNC path. Keep scanning other paths in the same text.
+    if (match[0].startsWith('://') && /(?:^|[^A-Za-z0-9+.-])https?$/iu.test(text.slice(0, match.index))) continue;
+    add(match[1]);
+  }
   for (const match of text.matchAll(/(['"`])([^'"`\n]{1,4096}?)\1/gu)) add(match[2]);
-  for (const token of text.split(/[\s,;()[\]{}<>|&'"`=]+/u)) if (/^(?:~|\$\{?(?:HOME|TMPDIR)\}?|\/)/u.test(token)) add(token);
+  for (const token of text.split(/[\s,;()[\]{}<>|&'"`=]+/u)) if (/^(?:~|\$\{?(?:HOME|TMPDIR)\}?|[A-Za-z]:[\\/]|\\\\|\/)/u.test(token)) add(token);
   return [...found];
 }
 
@@ -1010,6 +1029,9 @@ function classifyGit(argWords: Word[], cwd: string | null, acc: Acc): void {
   if (sub === 'worktree' && rest[0] === 'add') {
     const dest = restWords.slice(1).find(word => !word.text.startsWith('-'));
     if (dest) acc.writes.push(resolveTarget(dest, dir, acc.ctx));
+    // `worktree add` also records the new worktree in the repository's own .git/worktrees administrative area,
+    // wherever the new worktree folder itself lands.
+    if (elsewhere) acc.writes.push(elsewhere);
     return;
   }
   if (elsewhere) acc.writes.push(elsewhere);
@@ -1098,7 +1120,7 @@ export function commandFromArgv(argv: readonly string[]): string { return argv.m
 
 export function analyzeAction(action: ToolAction, root: string, options: { home?: string; agentRoots?: readonly string[]; privateData?: PrivateData } = {}): HardFacts {
   const ctx = pathContext(root, options.home, options.agentRoots, options.privateData);
-  const acc: Acc = { ctx, writes: [], deletes: [], depth: 0, budget: 64, privateBudget: MAX_PRIVATE_CHECKS,
+  const acc: Acc = { ctx, writes: [], deletes: [], depth: 0, budget: 64, argvDepth: 0, privateBudget: MAX_PRIVATE_CHECKS,
     flags: { elevation: false, pipeToShell: false, downloadExec: false, disk: false, forkBomb: false, appPrivate: false, unknownTarget: false } };
   const commandCwd = action.commandCwd ? resolveTarget(action.commandCwd, ctx.rootReal, ctx) : null;
   const cwd = commandCwd ? commandCwd.abs : ctx.rootReal;

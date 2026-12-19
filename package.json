@@ -1,7 +1,7 @@
 {
   "license": "MIT",
   "name": "canvastty-plugin-acp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "CanvasTTY plugin: conversations with ACP agents (Agent Client Protocol) installed on this computer, in a canvas app.",

@@ -1,4 +1,4 @@
-// Copied from CanvasTTY core (fix/agent-containment 57f5ca7, src/main/services/safety/baseProtection.ts); only the import of isPathInside
+// Copied from CanvasTTY core (v2.0.0 e007632, src/main/services/safety/baseProtection.ts); only the import of isPathInside
 // differs. The core has no host method for a plugin to ask base protection, so ACP permission requests (which never
 // pass a core hook) are checked here with the same code. Keep in sync: tests/base-protection-parity.test.mjs.
 import { tmpdir } from 'node:os';

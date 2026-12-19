@@ -1463,7 +1463,20 @@ function inspectWord(word, acc) {
 function fetchesIn(text) {
   return /(?:^|[\s;|&(`])(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|fetch|http|aria2c|lwp-download)(?:\.exe)?(?=\s|$)/iu.test(text);
 }
+var MAX_ARGV_DEPTH = 32;
 function analyzeArgv(argvWords, cwd, acc, stdin, downloadedHere) {
+  if (acc.argvDepth >= MAX_ARGV_DEPTH) {
+    acc.flags.unknownTarget = true;
+    return cwd;
+  }
+  acc.argvDepth++;
+  try {
+    return analyzeArgvOnce(argvWords, cwd, acc, stdin, downloadedHere);
+  } finally {
+    acc.argvDepth--;
+  }
+}
+function analyzeArgvOnce(argvWords, cwd, acc, stdin, downloadedHere) {
   const argv = argvWords.map((word) => word.text);
   const argv0 = argv[0];
   const program = programName(argv0);
@@ -1748,7 +1761,7 @@ function codePath(text, ctx) {
   let value = text.trim().replace(/^file:\/\//iu, "/");
   value = value.replace(/^(?:\$HOME|\$\{HOME\})(?=[\\/]|$)/u, ctx.home).replace(/^(?:\$TMPDIR|\$\{TMPDIR\})(?=[\\/]|$)/u, ctx.temp);
   if (value === "~" || value.startsWith("~/")) value = ctx.home + value.slice(1);
-  return value.startsWith("/") && value.length > 1 ? value : null;
+  return isAbsolute2(value) && value.length > 1 ? value : null;
 }
 function privateCandidates(text, ctx) {
   if (text.length > MAX_SCANNED_TEXT) text = text.slice(0, MAX_SCANNED_TEXT);
@@ -1757,9 +1770,12 @@ function privateCandidates(text, ctx) {
     const path = value ? codePath(value, ctx) : null;
     if (path && found.size < 64) found.add(path);
   };
-  for (const match of text.matchAll(/[=:]((?:~|\$\{?(?:HOME|TMPDIR)\}?|\/)[^\s,;'"`()<>|&]*)/gu)) add(match[1]);
+  for (const match of text.matchAll(/[=:]((?:~|\$\{?(?:HOME|TMPDIR)\}?|[A-Za-z]:[\\/]|\\\\|\/)[^\s,;'"`()<>|&]*)/gu)) {
+    if (match[0].startsWith("://") && /(?:^|[^A-Za-z0-9+.-])https?$/iu.test(text.slice(0, match.index))) continue;
+    add(match[1]);
+  }
   for (const match of text.matchAll(/(['"`])([^'"`\n]{1,4096}?)\1/gu)) add(match[2]);
-  for (const token of text.split(/[\s,;()[\]{}<>|&'"`=]+/u)) if (/^(?:~|\$\{?(?:HOME|TMPDIR)\}?|\/)/u.test(token)) add(token);
+  for (const token of text.split(/[\s,;()[\]{}<>|&'"`=]+/u)) if (/^(?:~|\$\{?(?:HOME|TMPDIR)\}?|[A-Za-z]:[\\/]|\\\\|\/)/u.test(token)) add(token);
   return [...found];
 }
 function codeNamesPrivate(code, ctx) {
@@ -2200,6 +2216,7 @@ function classifyGit(argWords, cwd, acc) {
   if (sub === "worktree" && rest[0] === "add") {
     const dest = restWords.slice(1).find((word) => !word.text.startsWith("-"));
     if (dest) acc.writes.push(resolveTarget(dest, dir, acc.ctx));
+    if (elsewhere) acc.writes.push(elsewhere);
     return;
   }
   if (elsewhere) acc.writes.push(elsewhere);
@@ -2284,6 +2301,7 @@ function analyzeAction(action, root, options = {}) {
     deletes: [],
     depth: 0,
     budget: 64,
+    argvDepth: 0,
     privateBudget: MAX_PRIVATE_CHECKS,
     flags: { elevation: false, pipeToShell: false, downloadExec: false, disk: false, forkBomb: false, appPrivate: false, unknownTarget: false }
   };
