@@ -1,6 +1,6 @@
 # CanvasTTY ACP
 
-> **Requires the CanvasTTY core with plugin API v2** (plugin services, launch contributors, session environments, decision hooks, plugin tools and card actions): the upcoming release after 1.7.0. CanvasTTY 1.7.0 and earlier do not have these extension points, so installing it there fails the manifest check.
+> **Requires the CanvasTTY core with plugin API v2** (plugin services, launch contributors, session environments, decision hooks, plugin tools and card actions). CanvasTTY 1.7.0 and earlier do not have these extension points, so installing it there fails the manifest check.
 
 [English](README.md) · [Русский](README.ru.md)
 
@@ -30,3 +30,16 @@ npm test              # CANVASTTY_REPO=/path/to/CanvasTTY also runs core's valid
 ```
 
 Tests use a fake ACP agent (`tests/fixtures/fake-acp-agent.mjs`).
+
+## Verify a checkout
+
+From the repository root with Node.js 24, run the focused check or the full suite.
+
+```sh
+# Check the client against a test agent
+node --experimental-strip-types --test tests/acp-client.test.mjs
+
+npm test
+```
+
+After editing source files or either README, run `npm install`, then `npm run build` and repeat `npm test`. The build refreshes file sizes and SHA-256 digests in the [manifest](canvastty.plugin.json).
